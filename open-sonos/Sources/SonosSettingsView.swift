@@ -4,6 +4,7 @@ import SwiftUI
 struct SonosSettingsView: View {
     let store: SonosStore
     let hotkeyManager: HotkeyManager
+    let integrations: IntegrationSettings
 
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var isEditingBrokerURL = false
@@ -42,19 +43,11 @@ struct SonosSettingsView: View {
                     }
             }
 
+            integrationsSection
             connectionSection
             waveformSection
             spotifySection
             cloudSection
-            groupPickerSection
-
-            if let group = store.selectedGroup, group.players.count > 1 {
-                roomVolumeSection(group)
-            }
-
-            if store.selectedGroup != nil {
-                groupManagementSection
-            }
         }
         .formStyle(.grouped)
     }
@@ -74,12 +67,6 @@ struct SonosSettingsView: View {
                 shortcutRow(.volumeDown)
                 shortcutRow(.toggleMute)
             }
-
-            Section {
-                Text("Shortcuts work globally while the app is running. A Now Playing popup will appear briefly when a shortcut is triggered.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
         .formStyle(.grouped)
     }
@@ -98,24 +85,41 @@ struct SonosSettingsView: View {
         }
     }
 
+    // MARK: - Integrations
+
+    private var integrationsSection: some View {
+        Section("Integrations") {
+            ForEach(MacIntegration.allCases) { integration in
+                Toggle(isOn: Binding(
+                    get: { integrations.isEnabled(integration) },
+                    set: { integrations.set(integration, enabled: $0) }
+                )) {
+                    Label {
+                        Text(integration.title)
+                        if let detail = integration.detail {
+                            Text(detail)
+                        }
+                    } icon: {
+                        Image(systemName: integration.symbolName)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Connection
 
     @ViewBuilder
     private var connectionSection: some View {
-        Section("Connection") {
-            if store.availableSources.count > 1 {
-                Picker("Source", selection: Binding(
-                    get: { store.preferredSource },
-                    set: { store.setPreferredSource($0) }
-                )) {
-                    ForEach(store.availableSources) { source in
-                        Text(source.label).tag(source)
-                    }
-                }
-                .pickerStyle(.segmented)
+        Section("Sonos") {
+            LabeledContent("Connection") {
+                Label(
+                    store.activeSource == .cloud ? "Sonos Cloud" : "Local network",
+                    systemImage: store.activeSource == .cloud ? "cloud.fill" : "wifi"
+                )
             }
 
-            LabeledContent("Status", value: store.statusMessage)
+            LabeledContent("Rooms", value: "\(store.activeGroups.reduce(0) { $0 + $1.players.count })")
 
             if store.activeSource == .cloud, store.cloudHouseholds.count > 1 {
                 Picker("Household", selection: Binding<String?>(
@@ -136,67 +140,6 @@ struct SonosSettingsView: View {
                 if let updatedAt = store.lastUpdatedAt {
                     LabeledContent("Last refresh", value: relativeTimeString(from: updatedAt))
                 }
-            }
-        }
-    }
-
-    // MARK: - Group Picker
-
-    @ViewBuilder
-    private var groupPickerSection: some View {
-        if store.activeGroups.count > 1 {
-            Section("Active Group") {
-                Picker("Group", selection: Binding<String?>(
-                    get: { store.selectedGroup?.id },
-                    set: { id in
-                        if let group = store.activeGroups.first(where: { $0.id == id }) {
-                            store.selectGroup(group)
-                        }
-                    }
-                )) {
-                    ForEach(store.activeGroups) { group in
-                        Text(group.name).tag(Optional(group.id))
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Room Volumes
-
-    private func roomVolumeSection(_ group: SonosGroupModel) -> some View {
-        Section("Room Volumes") {
-            ForEach(currentPlayers(for: group).sorted(by: \.name)) { player in
-                HStack(spacing: 8) {
-                    Text(player.name)
-                        .lineLimit(1)
-                        .frame(minWidth: 80, alignment: .leading)
-
-                    SonosSlider(
-                        value: Binding(
-                            get: { Double(resolvedVolume(for: player, in: group)) },
-                            set: { store.setSelectedPlayerVolumeFromUI($0, playerID: player.id) }
-                        ),
-                        disabled: player.volumeIsFixed,
-                        height: 8
-                    )
-
-                    Text("\(resolvedVolume(for: player, in: group))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, alignment: .trailing)
-                }
-            }
-        }
-    }
-
-    // MARK: - Group Management
-
-    @ViewBuilder
-    private var groupManagementSection: some View {
-        if let selectedGroup = store.selectedGroup {
-            Section("Group - \(selectedGroup.name)") {
-                SonosGroupManagementView(store: store)
             }
         }
     }
@@ -253,10 +196,6 @@ struct SonosSettingsView: View {
             .disabled(!store.spotify.isReady && !store.spotify.isEnabled)
 
             if store.spotify.isEnabled {
-                Text("Uses Spotify Desktop's bundled command-line helper. No Spotify API token or Client ID is required.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
                 LabeledContent("Status") {
                     HStack(spacing: 8) {
                         Label(spotifyStatusLabel, systemImage: store.spotify.isReady ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -305,7 +244,7 @@ struct SonosSettingsView: View {
             }
         } header: {
             HStack {
-                Text("Sonos Cloud")
+                Text("Away from home (Sonos Cloud)")
                 Spacer()
                 Button(isEditingBrokerURL ? "Done" : "Edit") {
                     isEditingBrokerURL.toggle()
@@ -316,15 +255,6 @@ struct SonosSettingsView: View {
     }
 
     // MARK: - Helpers
-
-    private func currentPlayers(for group: SonosGroupModel) -> [SonosPlayerModel] {
-        (store.selectedGroup ?? group).players
-    }
-
-    private func resolvedVolume(for player: SonosPlayerModel, in group: SonosGroupModel) -> Int {
-        let currentGroup = store.selectedGroup ?? group
-        return currentGroup.players.first(where: { $0.id == player.id })?.volume ?? player.volume
-    }
 
     private func relativeTimeString(from date: Date) -> String {
         let seconds = Int(-date.timeIntervalSinceNow)

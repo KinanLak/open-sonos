@@ -3,49 +3,51 @@ import SwiftUI
 struct SonosMenuView: View {
     let store: SonosStore
     @Environment(\.openWindow) private var openWindow
-    @State private var showsSpeakerList = false
+    @AppStorage("menu.showsRooms") private var showsRooms = true
+    @AppStorage("menu.showsFavorites") private var showsFavorites = false
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            VStack(spacing: 0) {
-                if let group = store.selectedGroup {
-                    SonosPlaybackRowView(store: store, group: group)
-                        .padding(12)
-
-                    Divider()
-
-                    SonosVolumeRowView(store: store, group: group)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                } else {
-                    emptyState
-                }
-
-                Divider()
-
-                if !store.activeGroups.isEmpty {
-                    groupList
-                }
-
-                if store.selectedGroup != nil, store.selectedGroupManagementOptions.count > 1 {
-                    speakersSection
-                }
-
-                if let error = store.errorMessage {
-                    Text(error)
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                        .lineLimit(2)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                }
-
-                Divider()
-                footer
+        VStack(spacing: 0) {
+            if let group = store.selectedGroup {
+                NowPlayingHeaderView(store: store, group: group)
+                    .padding(14)
+            } else {
+                emptyState
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+            if store.activeGroups.count > 1 {
+                Divider()
+                groupList
+            }
+
+            if store.selectedGroup != nil, store.rooms.count > 1 {
+                Divider()
+                section("Rooms", isExpanded: $showsRooms) {
+                    roomList
+                }
+            }
+
+            if store.selectedGroup != nil, !store.favorites.isEmpty {
+                Divider()
+                section("Favorites", isExpanded: $showsFavorites) {
+                    favoritesList
+                }
+            }
+
+            if let error = store.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+            }
+
+            Divider()
+            footer
         }
-        .frame(width: 300)
+        .frame(width: 320)
         .fixedSize(horizontal: false, vertical: true)
         .background(PanelConfigurator())
     }
@@ -53,24 +55,26 @@ struct SonosMenuView: View {
     // MARK: - Empty state
 
     private var emptyState: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "speaker.slash")
-                .font(.title2)
-                .foregroundStyle(.tertiary)
-
-            Text(store.isRefreshing ? "Scanning..." : "No speakers found")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+        VStack(spacing: 8) {
+            if store.isRefreshing {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "hifispeaker.slash")
+                    .font(.title2)
+                    .foregroundStyle(.tertiary)
+                Button("Search again", action: store.refreshButtonTapped)
+                    .controlSize(.small)
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
+        .padding(.vertical, 24)
     }
 
-    // MARK: - Group list
+    // MARK: - Groups
 
     private var groupList: some View {
         VStack(spacing: 1) {
-            ForEach(store.activeGroups.sorted(by: \.name)) { group in
+            ForEach(store.activeGroups) { group in
                 SonosGroupRowView(
                     group: group,
                     isSelected: group.id == store.selectedGroup?.id,
@@ -82,106 +86,121 @@ struct SonosMenuView: View {
         .padding(6)
     }
 
-    // MARK: - Unified speakers section
+    // MARK: - Rooms
 
-    private var speakersSection: some View {
-        let options = store.selectedGroupManagementOptions
-        let activeCount = options.filter(\.isInSelectedGroup).count
+    private var roomList: some View {
+        let rooms = store.rooms
+        let groupSize = rooms.filter(\.isInSelectedGroup).count
 
-        return VStack(spacing: 0) {
-            disclosureHeader(
-                label: "\(activeCount) playing speaker\(activeCount == 1 ? "" : "s")",
-                isExpanded: showsSpeakerList
-            ) {
-                updateDisclosureState {
-                    showsSpeakerList.toggle()
-                }
-            }
+        return VStack(spacing: 2) {
+            ForEach(rooms) { room in
+                HStack(spacing: 8) {
+                    Toggle(isOn: Binding(get: { room.isInSelectedGroup }, set: { _ in store.toggleRoom(room) })) {
+                        Text(room.player.name)
+                            .font(.system(size: 12))
+                            .foregroundStyle(room.isInSelectedGroup ? .primary : .secondary)
+                            .lineLimit(1)
+                    }
+                    .toggleStyle(.checkbox)
+                    .disabled(room.isSelectedCoordinator)
 
-            if showsSpeakerList {
-                VStack(spacing: 4) {
-                    ForEach(options) { option in
-                        speakerRow(option: option)
+                    Spacer(minLength: 6)
+
+                    if room.isInSelectedGroup, groupSize > 1 {
+                        SonosSlider(
+                            value: Binding(
+                                get: { Double(room.player.volume) },
+                                set: { store.setPlayerVolume($0, playerID: room.player.id) }
+                            ),
+                            disabled: room.player.volumeIsFixed,
+                            height: 4
+                        )
+                        .frame(width: 110)
+
+                        Text("\(room.player.volume)")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 20, alignment: .trailing)
+                    } else if room.isPlayingElsewhere {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.tertiary)
+                            .help(room.groupName)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-                .animation(.easeInOut(duration: 0.35), value: options.map(\.isInSelectedGroup))
+                .frame(height: 22)
             }
         }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
     }
 
-    private func speakerRow(option: SonosGroupManagementOption) -> some View {
-        let isActive = option.isInSelectedGroup
+    // MARK: - Favorites
 
-        return HStack(spacing: 6) {
-            Button {
-                store.groupManagementActionTapped(option)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(isActive ? Color.accentColor : Color.secondary.opacity(0.4))
-                        .font(.caption)
-
-                    Text(option.player.name)
-                        .font(.caption)
-                        .foregroundStyle(isActive ? .primary : .secondary)
-                        .lineLimit(1)
-
-                    if option.isCoordinator {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 7))
-                            .foregroundStyle(Color.secondary)
+    private var favoritesList: some View {
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                ForEach(store.favorites) { favorite in
+                    Button {
+                        store.playFavorite(favorite)
+                    } label: {
+                        HStack(spacing: 8) {
+                            ArtworkView(url: favorite.albumArtURL, size: 28, cornerRadius: 5)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(favorite.title)
+                                    .font(.system(size: 12))
+                                    .lineLimit(1)
+                                if let subtitle = favorite.subtitle {
+                                    Text(subtitle)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 3)
+                        .padding(.horizontal, 8)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(MenuRowButtonStyle())
                 }
+            }
+            .padding(.horizontal, 6)
+            .padding(.bottom, 6)
+        }
+        .frame(height: min(CGFloat(store.favorites.count) * 36 + 6, 222))
+    }
+
+    // MARK: - Section header
+
+    private func section<Content: View>(_ title: String, isExpanded: Binding<Bool>, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            Button {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { isExpanded.wrappedValue.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            Spacer(minLength: 4)
-
-            if isActive {
-                SonosSlider(
-                    value: Binding(
-                        get: { Double(option.player.volume) },
-                        set: { store.setSelectedPlayerVolumeFromUI($0, playerID: option.player.id) }
-                    ),
-                    disabled: option.player.volumeIsFixed,
-                    height: 4
-                )
-                .frame(width: 80)
-
-                Text("\(option.player.volume)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 20, alignment: .trailing)
+            if isExpanded.wrappedValue {
+                content()
             }
         }
-        .padding(.vertical, 3)
-        .padding(.horizontal, 4)
-    }
-
-    // MARK: - Shared disclosure header
-
-    private func disclosureHeader(label: String, isExpanded: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-
-                Text(label)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-            }
-            .contentShape(Rectangle())
-            .padding(.vertical, 6)
-            .padding(.horizontal, 12)
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Footer
@@ -193,76 +212,33 @@ struct SonosMenuView: View {
                 NSApp.activate()
             }
 
-            if store.availableSources.count > 1 {
-                footerIconButton(
-                    systemName: store.activeSource == .cloud ? "cloud.fill" : "antenna.radiowaves.left.and.right",
-                    help: store.activeSource == .cloud ? "Switch to Local" : "Switch to Cloud"
-                ) {
-                    let next: SonosConnectionSource = store.preferredSource == .local ? .cloud : .local
-                    store.setPreferredSource(next)
-                }
+            if store.supportsSleepTimer {
+                sleepTimerMenu
             }
 
             if store.spotify.isEnabled {
-                Menu {
-                    if store.spotify.devices.isEmpty {
-                        Text(store.spotify.statusMessage)
-                    } else {
-                        Picker(
-                            selection: Binding<String?>(
-                                get: { store.spotify.activeDeviceID },
-                                set: { newID in
-                                    guard let newID, newID != store.spotify.activeDeviceID,
-                                          let device = store.spotify.devices.first(where: { $0.deviceID == newID })
-                                    else { return }
-                                    store.spotify.transfer(to: device)
-                                }
-                            )
-                        ) {
-                            ForEach(store.spotify.devices, id: \.deviceID) { device in
-                                Label(spotifyDeviceMenuTitle(device), systemImage: spotifyDeviceSymbol(device))
-                                    .tag(Optional(device.deviceID))
-                            }
-                        } label: {
-                            EmptyView()
-                        }
-                        .pickerStyle(.inline)
-                        .disabled(store.spotify.isTransferring)
+                spotifyMenu
+            }
 
-                        Divider()
-                    }
-
-                    Button {
-                        Task { await store.spotify.refresh() }
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
-                } label: {
-                    SpotifyMarkView()
-                        .frame(width: 17, height: 17)
-                        .frame(width: footerIconWidth, height: footerIconHeight)
-                        .contentShape(Rectangle())
-                }
-                .disabled(!store.spotify.isReady && store.spotify.devices.isEmpty)
-                .help(store.spotify.statusMessage)
-                .task {
-                    await store.spotify.refresh()
-                }
+            if store.activeSource == .cloud {
+                Image(systemName: "cloud.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(width: footerIconWidth, height: footerIconHeight)
+                    .help("Sonos Cloud")
             }
 
             Spacer()
 
-            if store.isRefreshing || store.isPerformingAction || store.spotify.isRefreshing || store.spotify.isTransferring {
+            if store.isRefreshing || store.isPerformingAction || store.spotify.isTransferring {
                 ProgressView()
                     .controlSize(.small)
-                    .scaleEffect(0.9)
+                    .scaleEffect(0.8)
                     .frame(width: 14, height: 14)
             }
 
-            footerIconButton(systemName: "arrow.clockwise", help: "Refresh") {
-                store.refreshButtonTapped()
-            }
-            .keyboardShortcut("r", modifiers: [.command])
+            footerIconButton(systemName: "arrow.clockwise", help: "Refresh", action: store.refreshButtonTapped)
+                .keyboardShortcut("r", modifiers: [.command])
 
             Button("Quit") {
                 NSApplication.shared.terminate(nil)
@@ -276,15 +252,93 @@ struct SonosMenuView: View {
         .padding(.vertical, 8)
     }
 
-    // Uniform metrics so every footer control shares the same optical size & hit area.
+    private var sleepTimerMenu: some View {
+        Menu {
+            Picker(selection: Binding<Int?>(
+                get: { nil },
+                set: { store.setSleepTimer(minutes: $0 == 0 ? nil : $0) }
+            )) {
+                ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
+                    Text("\(minutes) min").tag(Optional(minutes))
+                }
+                if store.sleepTimerEndsAt != nil {
+                    Divider()
+                    Text("Turn Off").tag(Optional(0))
+                }
+            } label: {
+                EmptyView()
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: store.sleepTimerEndsAt == nil ? "moon.zzz" : "moon.zzz.fill")
+                    .font(.system(size: 12))
+                if let endsAt = store.sleepTimerEndsAt {
+                    Text(endsAt, style: .timer)
+                        .font(.system(size: 10).monospacedDigit())
+                }
+            }
+            .frame(minWidth: footerIconWidth, minHeight: footerIconHeight)
+            .contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Sleep timer")
+    }
+
+    private var spotifyMenu: some View {
+        Menu {
+            if store.spotify.devices.isEmpty {
+                Text(store.spotify.statusMessage)
+            } else {
+                Picker(
+                    selection: Binding<String?>(
+                        get: { store.spotify.activeDeviceID },
+                        set: { newID in
+                            guard let newID, newID != store.spotify.activeDeviceID,
+                                  let device = store.spotify.devices.first(where: { $0.deviceID == newID })
+                            else { return }
+                            store.spotify.transfer(to: device)
+                        }
+                    )
+                ) {
+                    ForEach(store.spotify.devices, id: \.deviceID) { device in
+                        Label(spotifyDeviceMenuTitle(device), systemImage: spotifyDeviceSymbol(device))
+                            .tag(Optional(device.deviceID))
+                    }
+                } label: {
+                    EmptyView()
+                }
+                .pickerStyle(.inline)
+                .disabled(store.spotify.isTransferring)
+
+                Divider()
+            }
+
+            Button {
+                Task { await store.spotify.refresh() }
+            } label: {
+                Label("Refresh Devices", systemImage: "arrow.clockwise")
+            }
+        } label: {
+            SpotifyMarkView()
+                .frame(width: 16, height: 16)
+                .frame(width: footerIconWidth, height: footerIconHeight)
+                .contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!store.spotify.isReady && store.spotify.devices.isEmpty)
+        .help(store.spotify.statusMessage)
+        .task {
+            await store.spotify.refresh()
+        }
+    }
+
     private var footerIconWidth: CGFloat { 28 }
     private var footerIconHeight: CGFloat { 24 }
 
-    private func footerIconButton(
-        systemName: String,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
+    private func footerIconButton(systemName: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 13))
@@ -316,12 +370,15 @@ struct SonosMenuView: View {
         device.deviceType.localizedCaseInsensitiveContains("cast") ? "Cast" : "Spotify App"
     }
 
-    // MARK: - Helpers
+}
 
-    private func updateDisclosureState(_ action: () -> Void) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction, action)
+private struct MenuRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : 0))
+            )
     }
 }
 

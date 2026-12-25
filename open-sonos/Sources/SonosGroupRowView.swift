@@ -17,12 +17,6 @@ struct SonosGroupRowView: View {
                     .font(.subheadline)
                     .foregroundStyle(.primary)
 
-                if group.players.count > 1 {
-                    Text("+\(group.players.count - 1)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
                 Spacer()
 
                 if group.isPlaying, let title = group.track?.title {

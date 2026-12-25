@@ -18,7 +18,7 @@ struct OpenSonosApp: App {
         .menuBarExtraStyle(.window)
 
         Window("OpenSonos Settings", id: "settings") {
-            SonosSettingsView(store: appDelegate.store, hotkeyManager: appDelegate.hotkeyManager)
+            SonosSettingsView(store: appDelegate.store, hotkeyManager: appDelegate.hotkeyManager, integrations: appDelegate.integrations)
         }
         .windowResizability(.contentSize)
     }

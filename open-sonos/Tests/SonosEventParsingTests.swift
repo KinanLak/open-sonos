@@ -17,9 +17,9 @@ struct SonosLocalEventParsingTests {
         </InstanceID></Event>
         """
 
-        let event = SonosLocalEventClient.parse(
+        let event = SonosLocalEventHub.parse(
             service: .avTransport,
-            coordinatorID: "RINCON_A",
+            deviceID: "RINCON_A",
             baseURL: baseURL,
             body: propertySet("<LastChange>\(xmlEscaped(lastChange))</LastChange>")
         )
@@ -31,9 +31,9 @@ struct SonosLocalEventParsingTests {
     @Test func transportStateAloneLeavesTrackUnchanged() {
         let lastChange = #"<Event><InstanceID val="0"><TransportState val="PAUSED_PLAYBACK"/></InstanceID></Event>"#
 
-        let event = SonosLocalEventClient.parse(
+        let event = SonosLocalEventHub.parse(
             service: .avTransport,
-            coordinatorID: "RINCON_A",
+            deviceID: "RINCON_A",
             baseURL: baseURL,
             body: propertySet("<LastChange>\(xmlEscaped(lastChange))</LastChange>")
         )
@@ -44,9 +44,9 @@ struct SonosLocalEventParsingTests {
     @Test func ignoresTransportEventsWithoutTrackedFields() {
         let lastChange = #"<Event><InstanceID val="0"><CurrentPlayMode val="NORMAL"/></InstanceID></Event>"#
 
-        let event = SonosLocalEventClient.parse(
+        let event = SonosLocalEventHub.parse(
             service: .avTransport,
-            coordinatorID: "RINCON_A",
+            deviceID: "RINCON_A",
             baseURL: baseURL,
             body: propertySet("<LastChange>\(xmlEscaped(lastChange))</LastChange>")
         )
@@ -57,13 +57,26 @@ struct SonosLocalEventParsingTests {
     @Test func parsesGroupVolumeProperties() {
         let body = propertySet("<GroupMute>1</GroupMute>", "<GroupVolume>23</GroupVolume>", "<GroupVolumeChangeable>1</GroupVolumeChangeable>")
 
-        let event = SonosLocalEventClient.parse(service: .groupRendering, coordinatorID: "RINCON_A", baseURL: baseURL, body: body)
+        let event = SonosLocalEventHub.parse(service: .groupRendering, deviceID: "RINCON_A", baseURL: baseURL, body: body)
 
         #expect(event == .groupVolume(coordinatorID: "RINCON_A", volume: 23, muted: true))
     }
 
+    @Test func parsesMasterChannelPlayerVolume() {
+        let lastChange = #"<Event xmlns="urn:schemas-upnp-org:metadata-1-0/RCS/"><InstanceID val="0"><Volume channel="LF" val="100"/><Volume channel="Master" val="27"/><Mute channel="Master" val="0"/></InstanceID></Event>"#
+
+        let event = SonosLocalEventHub.parse(
+            service: .rendering,
+            deviceID: "RINCON_B",
+            baseURL: baseURL,
+            body: propertySet("<LastChange>\(xmlEscaped(lastChange))</LastChange>")
+        )
+
+        #expect(event == .playerVolume(playerID: "RINCON_B", volume: 27, muted: false))
+    }
+
     @Test func topologyEventsTriggerARebuild() {
-        let event = SonosLocalEventClient.parse(service: .topology, coordinatorID: "RINCON_A", baseURL: baseURL, body: propertySet())
+        let event = SonosLocalEventHub.parse(service: .topology, deviceID: "RINCON_A", baseURL: baseURL, body: propertySet())
         #expect(event == .topologyChanged)
     }
 

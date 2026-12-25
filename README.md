@@ -6,16 +6,18 @@ The Sonos OAuth `client_secret` never ships in the app: cloud sign-in and real-t
 
 ## Features
 
-- menu bar only app (`LSUIElement`) with a waveform icon that animates while music plays
-- local discovery over SSDP, groups from `ZoneGroupTopology`
-- play/pause, previous, next, group and per-room volume, mute
-- add and remove rooms from the selected group
-- real-time updates: UPnP event subscriptions on the LAN, Sonos webhooks relayed by the broker in cloud mode, plus a 30 s safety refresh
-- Sonos cloud sign-in with multiple households (including separate S1/S2 households)
-- global keyboard shortcuts with a brief Now Playing panel
+- menu bar app with artwork, progress (seekable), transport, group volume and a waveform icon that animates while music plays
+- every room of the household in the menu: tick to group or ungroup, per-room volume
+- Sonos favorites (stations, playlists, albums) and a sleep timer
+- local-first: Bonjour discovery with cached speaker addresses (state in ~100 ms), UPnP events from every group and room, no rescans
+- Sonos Cloud as an automatic fallback when no speaker answers locally (away from home)
+- macOS integrations, each switchable in Settings › Integrations:
+  - media keys, Control Center and headphone buttons
+  - global keyboard shortcuts and the Now Playing popup
+  - scroll on the menu bar icon for volume, ⌥-click to play/pause
+  - track change notifications
 - Spotify Connect transfer through Spotify Desktop's bundled helper
-- optional waveform sync to the track's BPM
-- launch at login
+- optional waveform sync to the track's BPM, launch at login
 
 ## Run locally
 
@@ -46,35 +48,31 @@ The callback page forwards the authorization code to `opensonos://oauth-callback
 
 State (`open-sonos/Sources`)
 
-- `SonosStore.swift`: groups, selection, refresh policy, real-time events and commands
-- `SonosCloudAuth.swift`: broker URL, OAuth round-trip and the keychain session
-- `SpotifyConnectStore.swift`: Spotify Desktop status, devices and transfer
-- `WaveformStore.swift`: BPM sync and animation frame rate
+- `SonosStore.swift`: groups, selection, refresh policy, events, commands (queued per group, sliders send the latest value only)
+- `SonosCloudAuth.swift`, `SpotifyConnectStore.swift`, `WaveformStore.swift`, `IntegrationSettings.swift`
 - `SonosModel.swift`, `SonosCloudModel.swift`: domain and cloud API models
 
-Sonos transport
+LAN engine
 
+- `SonosSpeakerDirectory.swift`: Bonjour (`_sonos._tcp`) browser, SSDP fallback, cached addresses
+- `SonosLocalSystem.swift`: one topology read, then every group's and room's state in parallel; bonded speakers (stereo pairs, Sub) are hidden
+- `SonosLocalClient.swift`: every UPnP read and command (`SonosSOAPClient.swift` sends them)
+- `SonosLocalEventHub.swift`, `SonosEventServer.swift`: UPnP subscriptions for all coordinators, rooms and the topology, and the `NOTIFY` listener
 - `SonosGroupController.swift`: one command interface with a LAN and a cloud implementation
-- `SonosDiscoveryClient.swift`, `SonosSOAPClient.swift`, `SonosXMLSupport.swift`: SSDP discovery, SOAP calls and XML parsing
-- `SonosControlClient.swift`: LAN playback, volume and grouping commands
-- `SonosLocalEventClient.swift`, `SonosEventServer.swift`: UPnP event subscriptions and the local `NOTIFY` listener
-- `SonosCloudClient.swift`, `SonosCloudRelayClient.swift`: cloud Control API and the broker's event WebSocket
-- `SonosKeychainStore.swift`: token storage
 
-Other services
+Cloud fallback: `SonosCloudClient.swift`, `SonosCloudRelayClient.swift`, `SonosKeychainStore.swift`, and the `oauth-broker/` Worker (OAuth exchange/refresh and the per-household event relay).
 
-- `SpotifyDesktopClient.swift`: wraps Spotify Desktop's `spotify_cli`
-- `BPMClient.swift`: track tempo from the Deezer API
-- `ArtworkFallbackClient.swift`: album art from the iTunes Search API when Sonos has none
-- `HotkeyManager.swift`, `HotkeyModel.swift`: global shortcuts
+macOS integrations: `SystemNowPlayingIntegration.swift` (MediaPlayer), `MenuBarInteractions.swift`, `TrackNotifier.swift`, `HotkeyManager.swift`.
 
 UI: `*View.swift`, `MenuBarWaveformLabel.swift` and `NowPlayingPanelController.swift` only render store state.
 
-`oauth-broker/`: Cloudflare Worker for the OAuth exchange/refresh and the per-household event relay (Durable Object).
+Other services: `SpotifyDesktopClient.swift`, `BPMClient.swift` (Deezer), `ArtworkFallbackClient.swift` (iTunes Search).
 
 ## Known limits
 
 - cloud mode needs a deployed broker and your own Sonos developer integration
+- Sonos "shortcut" favorites (e.g. Sonos Radio categories) can't be started over the LAN and are hidden
+- the sleep timer is LAN-only
 - no widgets, Shortcuts or AppleScript support
 
 ## Attributions

@@ -28,6 +28,21 @@ xcodebuild test  -project OpenSonos.xcodeproj -scheme OpenSonos -derivedDataPath
 - A compile is clean only after a real build. To surface compile warnings reliably, remove build intermediates first (`rm -rf .derivedData/Build/Intermediates.noindex/OpenSonos.build`) so unchanged files get recompiled.
 - SwiftUI **runtime** warnings (e.g. *"Picker: the selection is invalid and does not have an associated tag"*) won't show in the build log — they appear when the view renders. A `Picker` whose selection can be absent should use an **optional** selection (`String?`, tags wrapped with `Optional(...)`) so "nothing selected" is a valid, warning-free state.
 
+## Sonos engine
+
+- Local first: `SonosLocalSystem` loads everything from the LAN; `SonosStore.activeSource` switches to the cloud only when no speaker answers and an account is connected.
+- Commands go through `SonosStore.enqueue` (ordered per group, never dropped). Sliders go through `LatestValueSender` (one request in flight, latest value wins).
+- Real speakers can be inspected with `dns-sd -B _sonos._tcp` and SOAP calls on `http://<ip>:1400`. The local WebSocket API on port 1443 rejects the publicly known API keys (firmware 27.x), so it isn't used.
+- Live diagnostics: `log stream --level debug --predicate 'subsystem == "dev.kinan.opensonos"'`.
+
+## UI snapshots
+
+`MenuSnapshotTests` renders the menu and settings with demo data. To look at them:
+
+```bash
+TEST_RUNNER_OPEN_SONOS_SNAPSHOT_DIR=/tmp/snap xcodebuild test -project OpenSonos.xcodeproj -scheme OpenSonos -derivedDataPath .derivedData -only-testing:OpenSonosTests/MenuSnapshotTests
+```
+
 ## Spotify Connect
 
 - Transfer uses Spotify Desktop's bundled `spotify_cli` helper (no API token / Client ID). Lookup order is in `SpotifyDesktopClient.spotifyCLIURL()`.
@@ -39,6 +54,6 @@ xcodebuild test  -project OpenSonos.xcodeproj -scheme OpenSonos -derivedDataPath
 
 ## Conventions
 
-- `*View.swift` files are render-only. Sonos state and refresh policy live in `SonosStore.swift`; cloud sign-in, Spotify Connect and waveform settings live in `SonosCloudAuth`, `SpotifyConnectStore` and `WaveformStore`, reached as `store.cloud`, `store.spotify` and `store.waveform`.
+- `*View.swift` files are render-only. Sonos state and refresh policy live in `SonosStore.swift`; cloud sign-in, Spotify Connect and waveform settings live in `SonosCloudAuth`, `SpotifyConnectStore` and `WaveformStore` (`store.cloud`, `store.spotify`, `store.waveform`). macOS integrations are toggled through `IntegrationSettings` and wired in `OpenSonosAppDelegate`.
 - Sonos commands go through `SonosGroupController` (LAN and cloud implementations), never a `switch` on the group source.
 - Prefer native macOS affordances (e.g. inline `Picker` checkmarks over manually greyed/disabled rows).
