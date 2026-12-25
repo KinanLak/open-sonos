@@ -5,8 +5,12 @@ struct SonosSlider: View {
     var range: ClosedRange<Double> = 0 ... 100
     var disabled: Bool = false
     var height: CGFloat = 6
+    var tint: Color = .accentColor
+    /// true when a drag starts, false when it ends.
+    var onEditingChanged: ((Bool) -> Void)? = nil
 
     @State private var isHovering = false
+    @State private var isDragging = false
 
     var body: some View {
         GeometryReader { geo in
@@ -23,7 +27,7 @@ struct SonosSlider: View {
                     .fill(
                         disabled
                             ? Color.secondary.opacity(0.2)
-                            : Color.accentColor.opacity(isHovering ? 0.9 : 0.65)
+                            : tint.opacity(isHovering || isDragging ? 0.9 : 0.65)
                     )
                     .frame(width: fillWidth)
             }
@@ -32,8 +36,17 @@ struct SonosSlider: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { drag in
                         guard !disabled else { return }
-                        let pct = max(0, min(1, drag.location.x / trackWidth))
+                        if !isDragging {
+                            isDragging = true
+                            onEditingChanged?(true)
+                        }
+                        let pct = max(0, min(1, drag.location.x / max(trackWidth, 1)))
                         value = (range.lowerBound + pct * span).rounded()
+                    }
+                    .onEnded { _ in
+                        guard isDragging else { return }
+                        isDragging = false
+                        onEditingChanged?(false)
                     }
             )
             .onHover { isHovering = $0 }

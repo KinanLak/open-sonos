@@ -1,7 +1,7 @@
 import Foundation
 
 /// A real-time state change for a cloud group, relayed from Sonos webhooks via the broker.
-enum SonosCloudEvent: Sendable {
+enum SonosCloudEvent: Sendable, Equatable {
     case playback(groupID: String, state: SonosPlaybackState)
     case metadata(groupID: String, track: SonosTrackModel?)
     case groupVolume(groupID: String, volume: Int?, muted: Bool?)
@@ -44,7 +44,7 @@ actor SonosCloudRelayClient {
         await disconnect()
         target = (brokerBaseURL, householdID)
         reconnectAttempts = 0
-        openSocket(groupIDs: groupIDs, accessToken: accessToken)
+        await openSocket(groupIDs: groupIDs, accessToken: accessToken)
     }
 
     func disconnect() async {
@@ -57,21 +57,25 @@ actor SonosCloudRelayClient {
 
     // MARK: - Socket lifecycle
 
-    private func openSocket(groupIDs: [String], accessToken: String) {
+    private func openSocket(groupIDs: [String], accessToken: String) async {
         guard let target, let url = Self.relayURL(brokerBaseURL: target.brokerBaseURL, householdID: target.householdID) else { return }
 
-        let task = session.webSocketTask(with: url)
+        // The broker checks this token against the household before accepting the socket.
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let task = session.webSocketTask(with: request)
         self.task = task
         task.resume()
 
         // New socket — the Durable Object has no config yet, so always (re)send it.
         didConfigure = false
-        Task { await self.sendConfigure(groupIDs: groupIDs, accessToken: accessToken) }
-
         receiveLoop?.cancel()
         receiveLoop = Task { [weak self] in
             await self?.runReceiveLoop()
         }
+        // Sent inline (not from a detached task) so a newer connect() can't be
+        // overtaken by this older token.
+        await sendConfigure(groupIDs: groupIDs, accessToken: accessToken)
     }
 
     private func runReceiveLoop() async {
@@ -101,9 +105,9 @@ actor SonosCloudRelayClient {
         }
     }
 
-    private func reconnect() {
+    private func reconnect() async {
         guard target != nil, task == nil else { return }
-        openSocket(groupIDs: pendingGroupIDs, accessToken: pendingAccessToken)
+        await openSocket(groupIDs: pendingGroupIDs, accessToken: pendingAccessToken)
     }
 
     // MARK: - Sending
@@ -151,38 +155,43 @@ actor SonosCloudRelayClient {
             return
         }
 
+        if text.contains(#""configure_rejected""#) {
+            didConfigure = false // let the next refresh resend it
+            return
+        }
+
+        guard let onEvent, let event = Self.parseEvent(text) else { return }
+        await onEvent(event)
+    }
+
+    /// Decodes one relay message; nil for anything that isn't a tracked Sonos event.
+    static func parseEvent(_ text: String) -> SonosCloudEvent? {
         guard
-            let onEvent,
-            let data = text.data(using: .utf8),
-            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
             object["type"] as? String == "event"
         else {
-            return
+            return nil
         }
 
         let namespace = object["namespace"] as? String ?? ""
         let groupID = object["targetValue"] as? String ?? ""
-        let bodyData = (object["body"] as? String ?? "").data(using: .utf8) ?? Data()
+        let bodyData = Data((object["body"] as? String ?? "").utf8)
         let decoder = JSONDecoder()
 
         switch namespace {
         case "playback":
-            if let parsed = try? decoder.decode(SonosCloudPlaybackStatusResource.self, from: bodyData),
-               let state = parsed.playbackState {
-                await onEvent(.playback(groupID: groupID, state: SonosPlaybackState(transportState: state)))
-            }
+            guard let state = (try? decoder.decode(SonosCloudPlaybackStatusResource.self, from: bodyData))?.playbackState else { return nil }
+            return .playback(groupID: groupID, state: SonosPlaybackState(transportState: state))
         case "playbackMetadata":
-            if let parsed = try? decoder.decode(SonosCloudMetadataStatusResource.self, from: bodyData) {
-                await onEvent(.metadata(groupID: groupID, track: parsed.trackModel))
-            }
+            guard let parsed = try? decoder.decode(SonosCloudMetadataStatusResource.self, from: bodyData) else { return nil }
+            return .metadata(groupID: groupID, track: parsed.trackModel)
         case "groupVolume":
-            if let parsed = try? decoder.decode(SonosCloudGroupVolumeResource.self, from: bodyData) {
-                await onEvent(.groupVolume(groupID: groupID, volume: parsed.volume, muted: parsed.muted))
-            }
+            guard let parsed = try? decoder.decode(SonosCloudGroupVolumeResource.self, from: bodyData) else { return nil }
+            return .groupVolume(groupID: groupID, volume: parsed.volume, muted: parsed.muted)
         case "groups":
-            await onEvent(.groupsChanged(householdID: object["householdId"] as? String ?? ""))
+            return .groupsChanged(householdID: object["householdId"] as? String ?? "")
         default:
-            break
+            return nil
         }
     }
 

@@ -131,6 +131,21 @@ actor SonosCloudClient {
         _ = try await sendRequest(path: "/players/\(playerID)/playerVolume", method: "POST", accessToken: accessToken, body: body)
     }
 
+    func seek(groupID: String, positionMillis: Int, accessToken: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["positionMillis": positionMillis])
+        _ = try await sendRequest(path: "/groups/\(groupID)/playback/seek", method: "POST", accessToken: accessToken, body: body)
+    }
+
+    func getFavorites(householdID: String, accessToken: String) async throws -> [SonosCloudFavoriteResource] {
+        let data = try await sendRequest(path: "/households/\(householdID)/favorites", method: "GET", accessToken: accessToken)
+        return try jsonDecoder.decode(SonosCloudFavoritesEnvelope.self, from: data).items
+    }
+
+    func loadFavorite(groupID: String, favoriteID: String, accessToken: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["favoriteId": favoriteID, "playOnCompletion": true])
+        _ = try await sendRequest(path: "/groups/\(groupID)/favorites", method: "POST", accessToken: accessToken, body: body)
+    }
+
     func setGroupMembers(groupID: String, playerIDs: [String], accessToken: String) async throws {
         let body = try JSONSerialization.data(withJSONObject: ["playerIds": playerIDs])
         _ = try await sendRequest(path: "/groups/\(groupID)/groups/setGroupMembers", method: "POST", accessToken: accessToken, body: body)

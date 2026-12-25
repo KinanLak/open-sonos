@@ -32,21 +32,6 @@ actor SpotifyDesktopClient {
         try await runSpotifyCLI(arguments: ["devices", "transfer", deviceID])
     }
 
-    func transferPlayback(preferredNames: [String]) async throws -> SpotifyDesktopDevice {
-        let snapshot = try await listDevices()
-        let devices = snapshot.devices
-        guard let device = Self.bestDevice(in: devices, preferredNames: preferredNames) else {
-            let availableNames = devices.map(\.name).joined(separator: ", ")
-            throw SpotifyDesktopError.noMatchingDevice(
-                targetNames: preferredNames.joined(separator: ", "),
-                availableDeviceNames: availableNames
-            )
-        }
-
-        try await runSpotifyCLI(arguments: ["devices", "transfer", device.deviceID])
-        return device
-    }
-
     @discardableResult
     private func runSpotifyCLI(arguments: [String]) async throws -> Data {
         guard let executableURL = spotifyCLIURL() else { throw SpotifyDesktopError.helperNotFound }
@@ -93,40 +78,6 @@ actor SpotifyDesktopClient {
         ].compactMap { $0 }
 
         return candidates.first { fileManager.isExecutableFile(atPath: $0.path) }
-    }
-
-    private static func bestDevice(in devices: [SpotifyDesktopDevice], preferredNames: [String]) -> SpotifyDesktopDevice? {
-        for preferredName in preferredNames {
-            let normalizedPreferred = normalizedDeviceName(preferredName)
-            if let exactMatch = devices.first(where: { normalizedDeviceName($0.name) == normalizedPreferred }) {
-                return exactMatch
-            }
-        }
-
-        for preferredName in preferredNames {
-            let normalizedPreferred = normalizedDeviceName(preferredName)
-            if let partialMatch = devices.first(where: { device in
-                let normalizedDevice = normalizedDeviceName(device.name)
-                return normalizedDevice.contains(normalizedPreferred) || normalizedPreferred.contains(normalizedDevice)
-            }) {
-                return partialMatch
-            }
-        }
-
-        let speakers = devices.filter { $0.deviceType.localizedCaseInsensitiveCompare("speaker") == .orderedSame }
-        if speakers.count == 1 {
-            return speakers[0]
-        }
-
-        return nil
-    }
-
-    private static func normalizedDeviceName(_ value: String) -> String {
-        value
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .filter { $0.isLetter || $0.isNumber }
     }
 }
 
@@ -222,7 +173,6 @@ enum SpotifyDesktopError: LocalizedError {
     case helperNotFound
     case launchFailed(String)
     case commandFailed(String)
-    case noMatchingDevice(targetNames: String, availableDeviceNames: String)
 
     var errorDescription: String? {
         switch self {
@@ -232,14 +182,6 @@ enum SpotifyDesktopError: LocalizedError {
             return "Spotify Desktop helper could not start: \(message)"
         case .commandFailed(let message):
             return "Spotify Desktop helper failed: \(message)"
-        case .noMatchingDevice(let targetNames, let availableDeviceNames):
-            if targetNames.nilIfBlank != nil, availableDeviceNames.nilIfBlank != nil {
-                return "Spotify Desktop devices: \(availableDeviceNames). Sonos targets: \(targetNames)."
-            }
-            if availableDeviceNames.nilIfBlank != nil {
-                return "Spotify Desktop devices: \(availableDeviceNames). No matching Sonos target was found."
-            }
-            return "Spotify Desktop did not return a matching Sonos device."
         }
     }
 }

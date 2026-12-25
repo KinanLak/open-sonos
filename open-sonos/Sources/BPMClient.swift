@@ -85,15 +85,3 @@ private struct DeezerSearchItem: Decodable {
 private struct DeezerTrack: Decodable {
     var bpm: Double?
 }
-
-// MARK: - Spotify ID extraction from Sonos track URI
-
-enum SpotifyIDParser {
-    static func extractTrackID(from uri: String) -> String? {
-        let decoded = uri.removingPercentEncoding ?? uri
-        guard let range = decoded.range(of: "spotify:track:", options: .caseInsensitive) else { return nil }
-        let afterPrefix = decoded[range.upperBound...]
-        let id = afterPrefix.prefix(while: { $0.isLetter || $0.isNumber })
-        return id.isEmpty ? nil : String(id)
-    }
-}

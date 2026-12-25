@@ -25,6 +25,7 @@ enum SonosEventServerError: LocalizedError {
 final class SonosEventServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "dev.kinan.opensonos.eventserver")
     private var listener: NWListener?
+    private let lock = NSLock()
     private var startContinuation: CheckedContinuation<UInt16, Error>?
     private(set) var port: UInt16?
 
@@ -41,14 +42,14 @@ final class SonosEventServer: @unchecked Sendable {
         }
 
         return try await withCheckedThrowingContinuation { continuation in
-            startContinuation = continuation
-            listener.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
+            lock.withLock { startContinuation = continuation }
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                // A stopped listener's late updates must not touch the next start().
+                guard let self, let listener, self.listener === listener else { return }
                 switch state {
                 case .ready:
                     self.port = listener.port?.rawValue
-                    if let continuation = self.startContinuation {
-                        self.startContinuation = nil
+                    if let continuation = self.takeContinuation() {
                         if let resolvedPort = self.port {
                             continuation.resume(returning: resolvedPort)
                         } else {
@@ -56,9 +57,13 @@ final class SonosEventServer: @unchecked Sendable {
                         }
                     }
                 case .failed(let error):
-                    if let continuation = self.startContinuation {
-                        self.startContinuation = nil
+                    if let continuation = self.takeContinuation() {
                         continuation.resume(throwing: error)
+                    }
+                case .cancelled:
+                    // Stopped before it was ready: don't leave start() waiting.
+                    if let continuation = self.takeContinuation() {
+                        continuation.resume(throwing: CancellationError())
                     }
                 default:
                     break
@@ -68,7 +73,17 @@ final class SonosEventServer: @unchecked Sendable {
         }
     }
 
+    private func takeContinuation() -> CheckedContinuation<UInt16, Error>? {
+        lock.withLock {
+            defer { startContinuation = nil }
+            return startContinuation
+        }
+    }
+
     func stop() {
+        if let continuation = takeContinuation() {
+            continuation.resume(throwing: CancellationError())
+        }
         listener?.cancel()
         listener = nil
         port = nil

@@ -54,6 +54,29 @@ enum SonosXML {
         return components.url
     }
 
+    /// Value of `tag` whose `channel` attribute is Master, e.g. `<Volume channel="Master" val="20"/>`.
+    static func masterChannelValue(for tag: String, in xml: String) -> String? {
+        let escapedTag = NSRegularExpression.escapedPattern(for: tag)
+        let pattern = "<(?:\\w+:)?\(escapedTag)\\b([^>]*)/?>"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+
+        for match in regex.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)) {
+            guard let range = Range(match.range(at: 1), in: xml) else { continue }
+            let attributes = String(xml[range])
+            guard attributes.range(of: #"channel\s*=\s*"Master""#, options: [.regularExpression, .caseInsensitive]) != nil else { continue }
+            return firstAttributeValue(for: tag, in: "<\(tag)\(attributes)/>")
+        }
+        return nil
+    }
+
+    static func escape(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
     static func sanitizeUUID(_ value: String) -> String {
         value
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -65,6 +88,9 @@ struct SonosTopologyMember {
     var uuid: String
     var name: String
     var locationURL: URL?
+    /// Bonded speakers (the second half of a stereo pair, a Sub, surrounds) are
+    /// invisible members: they play with their room but aren't rooms themselves.
+    var isVisible: Bool = true
 
     var baseURL: URL? {
         guard let locationURL else { return nil }
@@ -79,20 +105,20 @@ struct SonosTopologyGroup {
 }
 
 enum SonosParsing {
-    static func parseDeviceDescription(data: Data, locationURL: URL) -> SonosDeviceModel? {
-        let parserDelegate = DeviceDescriptionParser(locationURL: locationURL)
-        let parser = XMLParser(data: data)
-        parser.delegate = parserDelegate
-        guard parser.parse() else { return nil }
-        return parserDelegate.device
-    }
-
     static func parseZoneGroupState(xml: String) -> [SonosTopologyGroup] {
         let parserDelegate = ZoneGroupStateParser()
         let parser = XMLParser(data: Data(xml.utf8))
         parser.delegate = parserDelegate
         parser.parse()
         return parserDelegate.groups
+    }
+
+    static func parseFavorites(didl: String, baseURL: URL) -> [SonosFavorite] {
+        let parserDelegate = FavoritesParser(baseURL: baseURL)
+        let parser = XMLParser(data: Data(didl.utf8))
+        parser.delegate = parserDelegate
+        parser.parse()
+        return parserDelegate.favorites
     }
 
     static func parseTrackMetadata(xml: String, baseURL: URL) -> SonosTrackModel? {
@@ -103,74 +129,6 @@ enum SonosParsing {
         parser.delegate = parserDelegate
         parser.parse()
         return parserDelegate.track
-    }
-}
-
-private final class DeviceDescriptionParser: NSObject, XMLParserDelegate {
-    private let locationURL: URL
-    private var currentElement: String?
-    private var currentText = ""
-    private var roomName = ""
-    private var friendlyName = ""
-    private var modelName = ""
-    private var uuid = ""
-
-    init(locationURL: URL) {
-        self.locationURL = locationURL
-    }
-
-    var device: SonosDeviceModel? {
-        guard
-            let baseURL = SonosXML.baseURL(from: locationURL),
-            let resolvedUUID = SonosXML.sanitizeUUID(uuid).nilIfBlank
-        else {
-            return nil
-        }
-
-        let resolvedRoomName = roomName.nilIfBlank ?? friendlyName.nilIfBlank ?? baseURL.host ?? "Sonos"
-        return SonosDeviceModel(
-            uuid: resolvedUUID,
-            roomName: resolvedRoomName,
-            friendlyName: friendlyName.nilIfBlank ?? resolvedRoomName,
-            modelName: modelName.nilIfBlank ?? "Sonos Speaker",
-            locationURL: locationURL,
-            baseURL: baseURL
-        )
-    }
-
-    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-        currentElement = normalizedName(elementName: elementName, qualifiedName: qName)
-        currentText = ""
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        currentText += string
-    }
-
-    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-        let normalized = normalizedName(elementName: elementName, qualifiedName: qName)
-        let value = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        switch normalized {
-        case "roomName":
-            roomName = value
-        case "friendlyName":
-            friendlyName = value
-        case "modelName":
-            modelName = value
-        case "UDN":
-            uuid = value
-        default:
-            break
-        }
-
-        currentElement = nil
-        currentText = ""
-    }
-
-    private func normalizedName(elementName: String, qualifiedName: String?) -> String {
-        let raw = qualifiedName ?? elementName
-        return raw.split(separator: ":").last.map(String.init) ?? raw
     }
 }
 
@@ -191,7 +149,8 @@ private final class ZoneGroupStateParser: NSObject, XMLParserDelegate {
             let member = SonosTopologyMember(
                 uuid: SonosXML.sanitizeUUID(attributeDict["UUID"] ?? attributeDict["uuid"] ?? ""),
                 name: attributeDict["ZoneName"] ?? attributeDict["zoneName"] ?? "Sonos",
-                locationURL: URL(string: attributeDict["Location"] ?? attributeDict["location"] ?? "")
+                locationURL: URL(string: attributeDict["Location"] ?? attributeDict["location"] ?? ""),
+                isVisible: attributeDict["Invisible"] != "1"
             )
             currentMembers.append(member)
         }
@@ -288,5 +247,56 @@ private final class TrackMetadataParser: NSObject, XMLParserDelegate {
     private func normalizedName(elementName: String, qualifiedName: String?) -> String {
         let raw = qualifiedName ?? elementName
         return raw.split(separator: ":").last.map(String.init) ?? raw
+    }
+}
+
+private final class FavoritesParser: NSObject, XMLParserDelegate {
+    private let baseURL: URL
+    private(set) var favorites: [SonosFavorite] = []
+    private var current: SonosFavorite?
+    private var currentText = ""
+
+    init(baseURL: URL) {
+        self.baseURL = baseURL
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        if localName(elementName) == "item" {
+            current = SonosFavorite(id: attributeDict["id"] ?? UUID().uuidString, title: "")
+        }
+        currentText = ""
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        currentText += string
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        let value = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
+        currentText = ""
+
+        switch localName(elementName) {
+        case "title":
+            current?.title = value
+        case "description":
+            current?.subtitle = value.nilIfBlank
+        case "res":
+            current?.uri = value.nilIfBlank
+        case "resMD":
+            current?.metadata = value.nilIfBlank
+        case "albumArtURI":
+            current?.albumArtURL = value.nilIfBlank.flatMap { URL(string: $0, relativeTo: baseURL)?.absoluteURL }
+        case "item":
+            if let current, current.title.nilIfBlank != nil {
+                favorites.append(current)
+            }
+            current = nil
+        default:
+            break
+        }
+    }
+
+    private func localName(_ name: String) -> String {
+        name.split(separator: ":").last.map(String.init) ?? name
     }
 }

@@ -72,17 +72,12 @@ struct SonosTrackModel: Hashable {
     var streamInfo: String?
     var trackURI: String?
 
-    var spotifyTrackID: String? {
-        guard let trackURI else { return nil }
-        return SpotifyIDParser.extractTrackID(from: trackURI)
-    }
-
     var subtitle: String {
         let components = [artist, album]
             .compactMap { $0?.nilIfBlank }
 
         if !components.isEmpty {
-            return components.joined(separator: " - ")
+            return components.joined(separator: " — ")
         }
 
         if let containerName = containerName?.nilIfBlank {
@@ -105,28 +100,11 @@ struct SonosPlayerModel: Identifiable, Hashable {
     var volumeIsFixed: Bool
 }
 
-struct SonosDeviceModel: Hashable {
-    var uuid: String
-    var roomName: String
-    var friendlyName: String
-    var modelName: String
-    var locationURL: URL
-    var baseURL: URL
-}
-
 struct SonosHouseholdModel: Identifiable, Hashable {
     var id: String
     var source: SonosConnectionSource
     var name: String
     var samplePlayers: [String]
-
-    var detailLabel: String {
-        if !samplePlayers.isEmpty {
-            return samplePlayers.joined(separator: ", ")
-        }
-
-        return id
-    }
 }
 
 struct SonosGroupModel: Identifiable, Hashable {
@@ -142,17 +120,10 @@ struct SonosGroupModel: Identifiable, Hashable {
     var volume: Int
     var isMuted: Bool
     var volumeIsFixed: Bool
+    var position: SonosPlaybackPosition? = nil
 
     var isPlaying: Bool {
         playbackState == .playing
-    }
-
-    var playerSummary: String {
-        if players.count <= 1 {
-            return players.first?.name ?? name
-        }
-
-        return "\(players.count) rooms"
     }
 
     var nowPlayingSummary: String {
@@ -164,12 +135,13 @@ struct SonosGroupModel: Identifiable, Hashable {
         return subtitle ?? playbackState.statusLabel
     }
 
-    var menuBarLabel: String {
-        String(name.prefix(12)).nilIfBlank ?? "Sonos"
-    }
-
-    func contains(playerID: String) -> Bool {
-        players.contains(where: { $0.id == playerID })
+    /// Sonos-style group label: "Salon", "Salon + Cuisine", "Salon + 2".
+    static func displayName(coordinatorName: String, otherNames: [String]) -> String {
+        switch otherNames.count {
+        case 0: return coordinatorName
+        case 1: return "\(coordinatorName) + \(otherNames[0])"
+        default: return "\(coordinatorName) + \(otherNames.count)"
+        }
     }
 
     var averagePlayerVolume: Int {
@@ -177,6 +149,45 @@ struct SonosGroupModel: Identifiable, Hashable {
         let total = players.reduce(0) { $0 + $1.volume }
         return Int((Double(total) / Double(players.count)).rounded())
     }
+}
+
+/// Where the current track was at `capturedAt`; the UI extrapolates while playing.
+struct SonosPlaybackPosition: Hashable, Sendable {
+    var elapsed: TimeInterval
+    var duration: TimeInterval
+    var capturedAt: Date
+
+    /// Radio streams and line-in report no duration and can't be scrubbed.
+    var isSeekable: Bool { duration > 0 }
+
+    func elapsed(at date: Date, isPlaying: Bool) -> TimeInterval {
+        let value = isPlaying ? elapsed + date.timeIntervalSince(capturedAt) : elapsed
+        return duration > 0 ? min(max(value, 0), duration) : max(value, 0)
+    }
+
+    /// Parses UPnP `H:MM:SS` durations; nil for `NOT_IMPLEMENTED` and blanks.
+    static func seconds(fromUPnP value: String?) -> TimeInterval? {
+        guard let value = value?.nilIfBlank else { return nil }
+        let parts = value.split(separator: ":").compactMap { Double($0) }
+        guard parts.count == 3 else { return nil }
+        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    }
+
+    static func upnpString(from seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+    }
+}
+
+/// A Sonos favorite (station, playlist, album…) as saved in the Sonos app.
+struct SonosFavorite: Identifiable, Hashable, Sendable {
+    var id: String
+    var title: String
+    var subtitle: String?
+    var albumArtURL: URL?
+    /// Local favorites: the item's `res` URI and its DIDL metadata.
+    var uri: String?
+    var metadata: String?
 }
 
 struct SonosGroupManagementOption: Identifiable, Hashable {

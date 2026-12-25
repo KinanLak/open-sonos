@@ -48,6 +48,7 @@ struct SonosCloudPlayerResource: Decodable {
 
 struct SonosCloudPlaybackStatusResource: Decodable {
     var playbackState: String?
+    var positionMillis: Double?
 }
 
 struct SonosCloudGroupVolumeResource: Decodable {
@@ -80,6 +81,7 @@ struct SonosCloudItemResource: Decodable {
 
 struct SonosCloudTrackResource: Decodable {
     var name: String?
+    var durationMillis: Double?
     var imageUrl: String?
     var artist: SonosCloudNamedResource?
     var album: SonosCloudAlbumResource?
@@ -91,6 +93,17 @@ struct SonosCloudNamedResource: Decodable {
 
 struct SonosCloudAlbumResource: Decodable {
     var name: String?
+    var imageUrl: String?
+}
+
+struct SonosCloudFavoritesEnvelope: Decodable {
+    var items: [SonosCloudFavoriteResource]
+}
+
+struct SonosCloudFavoriteResource: Decodable {
+    var id: String
+    var name: String?
+    var description: String?
     var imageUrl: String?
 }
 

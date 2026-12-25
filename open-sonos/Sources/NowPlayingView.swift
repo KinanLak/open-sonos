@@ -22,7 +22,7 @@ struct NowPlayingView: View {
                                     AnimatedWaveformView.small(
                                         isAnimating: true,
                                         color: .secondary,
-                                        bpm: store.currentBPM
+                                        bpm: store.waveform.currentBPM
                                     )
                                 }
                             }
@@ -35,15 +35,15 @@ struct NowPlayingView: View {
 
                         HStack(spacing: 0) {
                             hudButton(systemName: "backward.fill", size: 11) {
-                                store.previousTrackButtonTapped()
+                                store.previousTrack()
                                 onInteraction()
                             }
                             hudButton(systemName: group.playbackState.symbolName, size: 15, weight: .semibold) {
-                                store.togglePlaybackButtonTapped()
+                                store.togglePlayback()
                                 onInteraction()
                             }
                             hudButton(systemName: "forward.fill", size: 11) {
-                                store.nextTrackButtonTapped()
+                                store.nextTrack()
                                 onInteraction()
                             }
 
@@ -113,7 +113,7 @@ struct NowPlayingView: View {
     private func volumeBar(group: SonosGroupModel) -> some View {
         HStack(spacing: 6) {
             Button {
-                store.toggleMuteButtonTapped()
+                store.toggleMute()
                 onInteraction()
             } label: {
                 Image(systemName: group.isMuted ? "speaker.slash.fill" : "speaker.fill")
@@ -128,7 +128,7 @@ struct NowPlayingView: View {
                 value: Binding(
                     get: { Double(store.selectedGroup?.volume ?? 0) },
                     set: {
-                        store.setSelectedVolumeFromUI($0)
+                        store.setGroupVolume($0)
                         onInteraction()
                     }
                 ),

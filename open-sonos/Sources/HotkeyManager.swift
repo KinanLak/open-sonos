@@ -44,6 +44,7 @@ final class HotkeyManager {
     @ObservationIgnored private var eventHandlerRef: EventHandlerRef?
     @ObservationIgnored private let userDefaults: UserDefaults
     @ObservationIgnored private var isPaused = false
+    @ObservationIgnored private var isEnabled = true
 
     @ObservationIgnored var onAction: ((HotkeyAction) -> Void)?
 
@@ -67,7 +68,15 @@ final class HotkeyManager {
 
         persistBindings()
         unregisterAll()
-        if !isPaused { registerAll() }
+        if !isPaused, isEnabled { registerAll() }
+    }
+
+    /// Turns the global shortcuts off (Settings › Integrations) without losing them.
+    func setEnabled(_ enabled: Bool) {
+        guard enabled != isEnabled else { return }
+        isEnabled = enabled
+        unregisterAll()
+        if enabled, !isPaused { registerAll() }
     }
 
     func pause() {
@@ -77,7 +86,7 @@ final class HotkeyManager {
 
     func resume() {
         isPaused = false
-        registerAll()
+        if isEnabled { registerAll() }
     }
 
     func handleHotKey(id: UInt32) {
