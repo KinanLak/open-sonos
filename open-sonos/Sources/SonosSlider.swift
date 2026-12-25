@@ -5,6 +5,7 @@ struct SonosSlider: View {
     var range: ClosedRange<Double> = 0 ... 100
     var disabled: Bool = false
     var height: CGFloat = 6
+    var tint: Color = .accentColor
     /// true when a drag starts, false when it ends.
     var onEditingChanged: ((Bool) -> Void)? = nil
 
@@ -26,7 +27,7 @@ struct SonosSlider: View {
                     .fill(
                         disabled
                             ? Color.secondary.opacity(0.2)
-                            : Color.accentColor.opacity(isHovering || isDragging ? 0.9 : 0.65)
+                            : tint.opacity(isHovering || isDragging ? 0.9 : 0.65)
                     )
                     .frame(width: fillWidth)
             }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Top of the menu: artwork and track, progress, transport and group volume.
+/// Top of the menu: artwork and track, progress and transport.
 struct NowPlayingHeaderView: View {
     let store: SonosStore
     let group: SonosGroupModel
@@ -28,11 +28,8 @@ struct NowPlayingHeaderView: View {
                             .lineLimit(1)
                     }
 
-                    Label(group.name, systemImage: group.players.count > 1 ? "hifispeaker.2.fill" : "hifispeaker.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .padding(.top, 2)
+                    transportControls
+                        .padding(.top, 4)
                 }
 
                 Spacer(minLength: 0)
@@ -41,60 +38,29 @@ struct NowPlayingHeaderView: View {
             if let position = group.position, position.isSeekable {
                 ProgressRow(store: store, group: group, position: position)
             }
-
-            transportControls
-            volumeRow
         }
     }
 
     private var transportControls: some View {
-        HStack(spacing: 28) {
-            Button(action: store.previousTrack) {
-                Image(systemName: "backward.fill")
-                    .font(.system(size: 15))
-                    .frame(width: 32, height: 28)
-                    .contentShape(Rectangle())
-            }
+        HStack(spacing: 2) {
+            transportButton("backward.fill", size: 12, action: store.previousTrack)
 
-            Button(action: store.togglePlayback) {
-                Image(systemName: group.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22))
-                    .frame(width: 40, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .keyboardShortcut(.space, modifiers: [])
+            transportButton(group.isPlaying ? "pause.fill" : "play.fill", size: 16, action: store.togglePlayback)
+                .keyboardShortcut(.space, modifiers: [])
 
-            Button(action: store.nextTrack) {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 15))
-                    .frame(width: 32, height: 28)
-                    .contentShape(Rectangle())
-            }
+            transportButton("forward.fill", size: 12, action: store.nextTrack)
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
+        .padding(.leading, -8)
     }
 
-    private var volumeRow: some View {
-        HStack(spacing: 8) {
-            Button(action: store.toggleMute) {
-                Image(systemName: group.isMuted ? "speaker.slash.fill" : "speaker.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(group.isMuted ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                    .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            SonosSlider(
-                value: Binding(get: { Double(group.volume) }, set: store.setGroupVolume),
-                disabled: group.volumeIsFixed
-            )
-
-            Text("\(group.volume)")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 24, alignment: .trailing)
+    private func transportButton(_ systemName: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: size))
+                .frame(width: 30, height: 24)
+                .contentShape(Rectangle())
         }
     }
 }
@@ -111,11 +77,15 @@ private struct ProgressRow: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let elapsed = dragValue ?? position.elapsed(at: context.date, isPlaying: group.isPlaying)
 
-            VStack(spacing: 3) {
+            HStack(spacing: 8) {
+                Text(Self.format(elapsed))
+                    .frame(width: 34, alignment: .leading)
+
                 SonosSlider(
                     value: Binding(get: { elapsed }, set: { dragValue = $0 }),
                     range: 0 ... max(position.duration, 1),
-                    height: 4,
+                    height: 3,
+                    tint: .primary,
                     onEditingChanged: { editing in
                         guard !editing, let target = dragValue else { return }
                         store.seek(to: target)
@@ -123,14 +93,11 @@ private struct ProgressRow: View {
                     }
                 )
 
-                HStack {
-                    Text(Self.format(elapsed))
-                    Spacer()
-                    Text("-" + Self.format(position.duration - elapsed))
-                }
-                .font(.system(size: 9).monospacedDigit())
-                .foregroundStyle(.tertiary)
+                Text("-" + Self.format(position.duration - elapsed))
+                    .frame(width: 34, alignment: .trailing)
             }
+            .font(.system(size: 9).monospacedDigit())
+            .foregroundStyle(.tertiary)
         }
     }
 

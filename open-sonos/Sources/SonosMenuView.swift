@@ -20,11 +20,9 @@ struct SonosMenuView: View {
                 groupList
             }
 
-            if store.selectedGroup != nil, store.rooms.count > 1 {
+            if let group = store.selectedGroup {
                 Divider()
-                section("Rooms", isExpanded: $showsRooms) {
-                    roomList
-                }
+                volumeSection(group)
             }
 
             if store.selectedGroup != nil, !store.favorites.isEmpty {
@@ -86,53 +84,72 @@ struct SonosMenuView: View {
         .padding(6)
     }
 
-    // MARK: - Rooms
+    // MARK: - Volume
 
-    private var roomList: some View {
+    /// Group volume, then the rooms: members first, each with its own volume, then the others.
+    private func volumeSection(_ group: SonosGroupModel) -> some View {
         let rooms = store.rooms
-        let groupSize = rooms.filter(\.isInSelectedGroup).count
+        let members = rooms.filter(\.isInSelectedGroup)
+        let others = rooms.filter { !$0.isInSelectedGroup }
 
-        return VStack(spacing: 2) {
-            ForEach(rooms) { room in
-                HStack(spacing: 8) {
-                    Toggle(isOn: Binding(get: { room.isInSelectedGroup }, set: { _ in store.toggleRoom(room) })) {
-                        Text(room.player.name)
-                            .font(.system(size: 12))
-                            .foregroundStyle(room.isInSelectedGroup ? .primary : .secondary)
-                            .lineLimit(1)
-                    }
-                    .toggleStyle(.checkbox)
-                    .disabled(room.isSelectedCoordinator)
-
-                    Spacer(minLength: 6)
-
-                    if room.isInSelectedGroup, groupSize > 1 {
-                        SonosSlider(
-                            value: Binding(
-                                get: { Double(room.player.volume) },
-                                set: { store.setPlayerVolume($0, playerID: room.player.id) }
-                            ),
-                            disabled: room.player.volumeIsFixed,
-                            height: 4
-                        )
-                        .frame(width: 110)
-
-                        Text("\(room.player.volume)")
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 20, alignment: .trailing)
-                    } else if room.isPlayingElsewhere {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
-                            .help(room.groupName)
-                    }
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Button(action: store.toggleMute) {
+                    Image(systemName: group.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(group.isMuted ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
                 }
-                .frame(height: 22)
+                .help(group.isMuted ? "Unmute" : "Mute")
+
+                if rooms.count > 1 {
+                    Button {
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) { showsRooms.toggle() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            groupTitle(group)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.tertiary)
+                                .rotationEffect(.degrees(showsRooms ? 90 : 0))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                } else {
+                    groupTitle(group)
+                }
+
+                Spacer(minLength: 6)
+
+                VolumeControl(volume: group.volume, isFixed: group.volumeIsFixed, height: 8, set: store.setGroupVolume)
+            }
+            .buttonStyle(.plain)
+            .frame(height: 28)
+
+            if showsRooms, rooms.count > 1 {
+                ForEach(members) { room in
+                    RoomRow(store: store, room: room, showsVolume: members.count > 1)
+                }
+
+                if !others.isEmpty {
+                    ForEach(others) { room in
+                        RoomRow(store: store, room: room, showsVolume: false)
+                    }
+                    .padding(.top, members.isEmpty ? 0 : 4)
+                }
             }
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, 8)
+        .padding(.vertical, 8)
+    }
+
+    private func groupTitle(_ group: SonosGroupModel) -> some View {
+        Text(group.name)
+            .font(.system(size: 12, weight: .semibold))
+            .lineLimit(1)
     }
 
     // MARK: - Favorites
@@ -370,6 +387,72 @@ struct SonosMenuView: View {
         device.deviceType.localizedCaseInsensitiveContains("cast") ? "Cast" : "Spotify App"
     }
 
+}
+
+/// A room under the group volume: checkbox to group it, and its own volume,
+/// tinted only while the row is hovered.
+private struct RoomRow: View {
+    let store: SonosStore
+    let room: SonosRoom
+    let showsVolume: Bool
+
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Toggle("", isOn: Binding(get: { room.isInSelectedGroup }, set: { _ in store.toggleRoom(room) }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .disabled(room.isSelectedCoordinator)
+
+            Text(room.player.name)
+                .font(.system(size: 12))
+                .foregroundStyle(room.isInSelectedGroup ? .primary : .secondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            if showsVolume {
+                VolumeControl(
+                    volume: room.player.volume,
+                    isFixed: room.player.volumeIsFixed,
+                    height: 4,
+                    tint: isHovering ? .accentColor : .secondary
+                ) {
+                    store.setPlayerVolume($0, playerID: room.player.id)
+                }
+            } else if room.isPlayingElsewhere {
+                Image(systemName: "speaker.wave.2.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                    .help(room.groupName)
+            }
+        }
+        .padding(.leading, 24)
+        .frame(height: 22)
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct VolumeControl: View {
+    let volume: Int
+    let isFixed: Bool
+    let height: CGFloat
+    var tint: Color = .accentColor
+    let set: (Double) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            SonosSlider(value: Binding(get: { Double(volume) }, set: set), disabled: isFixed, height: height, tint: tint)
+                .frame(width: 120)
+
+            Text("\(volume)")
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .frame(width: 20, alignment: .trailing)
+        }
+    }
 }
 
 private struct MenuRowButtonStyle: ButtonStyle {
