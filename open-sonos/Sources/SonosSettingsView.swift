@@ -19,7 +19,7 @@ struct SonosSettingsView: View {
         .frame(width: 460, height: 520)
         .onAppear {
             NSApp.activate()
-            Task { await store.refreshSpotifyDesktopState() }
+            Task { await store.spotify.refresh() }
         }
     }
 
@@ -118,8 +118,8 @@ struct SonosSettingsView: View {
             LabeledContent("Status", value: store.statusMessage)
 
             if store.activeSource == .cloud, store.cloudHouseholds.count > 1 {
-                Picker("Household", selection: Binding(
-                    get: { store.selectedCloudHouseholdID ?? "" },
+                Picker("Household", selection: Binding<String?>(
+                    get: { store.selectedCloudHouseholdID },
                     set: { id in
                         if let household = store.cloudHouseholds.first(where: { $0.id == id }) {
                             store.selectHousehold(household)
@@ -127,7 +127,7 @@ struct SonosSettingsView: View {
                     }
                 )) {
                     ForEach(store.cloudHouseholds) { household in
-                        Text(household.name).tag(household.id)
+                        Text(household.name).tag(Optional(household.id))
                     }
                 }
             }
@@ -146,8 +146,8 @@ struct SonosSettingsView: View {
     private var groupPickerSection: some View {
         if store.activeGroups.count > 1 {
             Section("Active Group") {
-                Picker("Group", selection: Binding(
-                    get: { store.selectedGroup?.id ?? "" },
+                Picker("Group", selection: Binding<String?>(
+                    get: { store.selectedGroup?.id },
                     set: { id in
                         if let group = store.activeGroups.first(where: { $0.id == id }) {
                             store.selectGroup(group)
@@ -155,7 +155,7 @@ struct SonosSettingsView: View {
                     }
                 )) {
                     ForEach(store.activeGroups) { group in
-                        Text(group.name).tag(group.id)
+                        Text(group.name).tag(Optional(group.id))
                     }
                 }
             }
@@ -206,12 +206,12 @@ struct SonosSettingsView: View {
     private var waveformSection: some View {
         Section("Waveform") {
             Toggle("Sync waveform animation to BPM", isOn: Binding(
-                get: { store.isBPMSyncEnabled },
-                set: { store.isBPMSyncEnabled = $0 }
+                get: { store.waveform.isBPMSyncEnabled },
+                set: { store.waveform.isBPMSyncEnabled = $0 }
             ))
 
-            if store.isBPMSyncEnabled, !store.bpmStatusMessage.isEmpty {
-                Text(store.bpmStatusMessage)
+            if store.waveform.isBPMSyncEnabled, !store.waveform.bpmStatusMessage.isEmpty {
+                Text(store.waveform.bpmStatusMessage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -220,20 +220,20 @@ struct SonosSettingsView: View {
                 HStack(spacing: 8) {
                     let steps: [Double] = [5, 10, 15, 20, 24, 30, 60, 120]
                     let currentIndex = Double(steps.enumerated().min(by: {
-                        abs($0.element - store.waveformFPS) < abs($1.element - store.waveformFPS)
+                        abs($0.element - store.waveform.fps) < abs($1.element - store.waveform.fps)
                     })?.offset ?? 0)
 
                     Slider(
                         value: Binding(
                             get: { currentIndex },
-                            set: { store.waveformFPS = steps[Int($0)] }
+                            set: { store.waveform.fps = steps[Int($0)] }
                         ),
                         in: 0...Double(steps.count - 1),
                         step: 1
                     )
                     .frame(width: 140)
 
-                    Text("\(Int(store.waveformFPS))")
+                    Text("\(Int(store.waveform.fps))")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .frame(width: 28, alignment: .trailing)
@@ -247,28 +247,28 @@ struct SonosSettingsView: View {
     private var spotifySection: some View {
         Section("Spotify Connect") {
             Toggle("Show Spotify transfer menu", isOn: Binding(
-                get: { store.isSpotifyTransferEnabled },
-                set: { store.setSpotifyTransferEnabled($0) }
+                get: { store.spotify.isEnabled },
+                set: { store.spotify.setEnabled($0) }
             ))
-            .disabled(!store.isSpotifyDesktopReady && !store.isSpotifyTransferEnabled)
+            .disabled(!store.spotify.isReady && !store.spotify.isEnabled)
 
-            if store.isSpotifyTransferEnabled {
+            if store.spotify.isEnabled {
                 Text("Uses Spotify Desktop's bundled command-line helper. No Spotify API token or Client ID is required.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                 LabeledContent("Status") {
                     HStack(spacing: 8) {
-                        Label(spotifyStatusLabel, systemImage: store.isSpotifyDesktopReady ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundStyle(store.isSpotifyDesktopReady ? .green : .red)
+                        Label(spotifyStatusLabel, systemImage: store.spotify.isReady ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(store.spotify.isReady ? .green : .red)
 
                         Button {
-                            Task { await store.refreshSpotifyDesktopState() }
+                            Task { await store.spotify.refresh() }
                         } label: {
                             Image(systemName: "arrow.clockwise")
                         }
                         .buttonStyle(.borderless)
-                        .disabled(store.isSpotifyRefreshing)
+                        .disabled(store.spotify.isRefreshing)
                     }
                 }
             }
@@ -281,16 +281,16 @@ struct SonosSettingsView: View {
         Section {
             if isEditingBrokerURL {
                 TextField("Broker URL", text: Binding(
-                    get: { store.cloudBrokerURLDraft },
-                    set: { store.cloudBrokerURLDraft = $0 }
+                    get: { store.cloud.brokerURLDraft },
+                    set: { store.cloud.brokerURLDraft = $0 }
                 ))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { isEditingBrokerURL = false }
             }
 
             HStack {
-                Button(store.isCloudConnected ? "Disconnect" : "Connect", role: store.isCloudConnected ? .destructive : nil) {
-                    if store.isCloudConnected {
+                Button(store.cloud.isConnected ? "Disconnect" : "Connect", role: store.cloud.isConnected ? .destructive : nil) {
+                    if store.cloud.isConnected {
                         store.disconnectCloud()
                     } else {
                         store.beginCloudAuthentication()
@@ -299,7 +299,7 @@ struct SonosSettingsView: View {
 
                 Spacer()
 
-                Text(store.cloudStatusMessage)
+                Text(store.cloud.statusMessage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -336,7 +336,7 @@ struct SonosSettingsView: View {
     }
 
     private var spotifyStatusLabel: String {
-        let status = store.spotifyDesktopStatus
+        let status = store.spotify.status
         if !status.helperInstalled { return "Helper missing" }
         if !status.appRunning { return "Spotify not running" }
         if !status.isLoggedIn { return "Not logged in" }

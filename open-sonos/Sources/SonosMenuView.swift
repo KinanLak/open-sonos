@@ -74,7 +74,7 @@ struct SonosMenuView: View {
                 SonosGroupRowView(
                     group: group,
                     isSelected: group.id == store.selectedGroup?.id,
-                    bpm: group.id == store.selectedGroup?.id ? store.currentBPM : nil,
+                    bpm: group.id == store.selectedGroup?.id ? store.waveform.currentBPM : nil,
                     onSelect: { store.selectGroup(group) }
                 )
             }
@@ -203,23 +203,23 @@ struct SonosMenuView: View {
                 }
             }
 
-            if store.isSpotifyTransferEnabled {
+            if store.spotify.isEnabled {
                 Menu {
-                    if store.spotifyDesktopDevices.isEmpty {
-                        Text(store.spotifyStatusMessage)
+                    if store.spotify.devices.isEmpty {
+                        Text(store.spotify.statusMessage)
                     } else {
                         Picker(
                             selection: Binding<String?>(
-                                get: { store.spotifyDesktopActiveDeviceID },
+                                get: { store.spotify.activeDeviceID },
                                 set: { newID in
-                                    guard let newID, newID != store.spotifyDesktopActiveDeviceID,
-                                          let device = store.spotifyDesktopDevices.first(where: { $0.deviceID == newID })
+                                    guard let newID, newID != store.spotify.activeDeviceID,
+                                          let device = store.spotify.devices.first(where: { $0.deviceID == newID })
                                     else { return }
-                                    store.transferSpotifyPlayback(to: device)
+                                    store.spotify.transfer(to: device)
                                 }
                             )
                         ) {
-                            ForEach(store.spotifyDesktopDevices, id: \.deviceID) { device in
+                            ForEach(store.spotify.devices, id: \.deviceID) { device in
                                 Label(spotifyDeviceMenuTitle(device), systemImage: spotifyDeviceSymbol(device))
                                     .tag(Optional(device.deviceID))
                             }
@@ -227,13 +227,13 @@ struct SonosMenuView: View {
                             EmptyView()
                         }
                         .pickerStyle(.inline)
-                        .disabled(store.isPerformingAction)
+                        .disabled(store.spotify.isTransferring)
 
                         Divider()
                     }
 
                     Button {
-                        Task { await store.refreshSpotifyDesktopState() }
+                        Task { await store.spotify.refresh() }
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
@@ -243,16 +243,16 @@ struct SonosMenuView: View {
                         .frame(width: footerIconWidth, height: footerIconHeight)
                         .contentShape(Rectangle())
                 }
-                .disabled(!store.isSpotifyDesktopReady && store.spotifyDesktopDevices.isEmpty)
-                .help(store.spotifyStatusMessage)
+                .disabled(!store.spotify.isReady && store.spotify.devices.isEmpty)
+                .help(store.spotify.statusMessage)
                 .task {
-                    await store.refreshSpotifyDesktopState()
+                    await store.spotify.refresh()
                 }
             }
 
             Spacer()
 
-            if store.isRefreshing || store.isPerformingAction || store.isSpotifyRefreshing {
+            if store.isRefreshing || store.isPerformingAction || store.spotify.isRefreshing || store.spotify.isTransferring {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.9)
@@ -305,7 +305,7 @@ struct SonosMenuView: View {
     }
 
     private func spotifyDeviceMenuTitle(_ device: SpotifyDesktopDevice) -> String {
-        let duplicateNames = Dictionary(grouping: store.spotifyDesktopDevices, by: \.name)
+        let duplicateNames = Dictionary(grouping: store.spotify.devices, by: \.name)
         guard (duplicateNames[device.name]?.count ?? 0) > 1 else { return device.name }
         return "\(device.name) • \(spotifyDeviceQualifier(device))"
     }

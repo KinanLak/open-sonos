@@ -47,8 +47,8 @@ final class NowPlayingPanelController {
             ctx.duration = 0.25
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().alphaValue = 0
-        }, completionHandler: {
-            Task { @MainActor [weak self] in
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
                 self?.panel?.orderOut(nil)
             }
         })

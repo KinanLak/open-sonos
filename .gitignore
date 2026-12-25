@@ -55,20 +55,10 @@ DerivedData/
 *.xcodeproj/*
 !*.xcodeproj/project.pbxproj
 !*.xcodeproj/xcshareddata/
-!*.xcworkspace/contents.xcworkspacedata
 /*.gcno
 
-### Projects ###
-*.xcodeproj
-*.xcworkspace
-
-### Tuist derived files ###
-graph.dot
-Derived/
+### Local build output ###
 .derivedData/
-
-### Tuist managed dependencies ###
-Tuist/.build
 
 ### OAuth broker ###
 oauth-broker/.dev.vars

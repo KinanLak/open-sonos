@@ -7,15 +7,6 @@ actor SonosControlClient {
         self.soapClient = soapClient
     }
 
-    func togglePlayback(for group: SonosGroupModel) async throws {
-        switch group.playbackState {
-        case .playing:
-            try await pause(group)
-        case .paused, .stopped, .transitioning, .unknown:
-            try await play(group)
-        }
-    }
-
     func play(_ group: SonosGroupModel) async throws {
         guard let baseURL = group.coordinatorBaseURL else { return }
         _ = try await soapClient.sendAction(

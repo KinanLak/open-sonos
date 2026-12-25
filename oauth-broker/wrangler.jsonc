@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "open-sonos-oauth-broker",
+  "account_id": "56e83a25813360c24c4c7f866725dab2",
   "main": "src/index.js",
   "compatibility_date": "2026-03-27",
   "workers_dev": true,

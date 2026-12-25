@@ -22,7 +22,7 @@ struct NowPlayingView: View {
                                     AnimatedWaveformView.small(
                                         isAnimating: true,
                                         color: .secondary,
-                                        bpm: store.currentBPM
+                                        bpm: store.waveform.currentBPM
                                     )
                                 }
                             }

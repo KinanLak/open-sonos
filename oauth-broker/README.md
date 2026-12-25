@@ -2,18 +2,24 @@
 
 This Cloudflare Worker keeps the Sonos `client_secret` server-side and exposes a tiny public broker for the macOS app.
 
+It also relays Sonos real-time events: a per-household Durable Object subscribes to Sonos webhooks and forwards them to the app over a WebSocket.
+
 ## Endpoints
 
 - `GET /api/sonos/health`
+- `GET /api/sonos/config`
 - `GET /api/sonos/authorize?state=<opaque-state>`
 - `POST /api/sonos/exchange`
 - `POST /api/sonos/refresh`
+- `GET /api/sonos/relay?householdId=<id>`: WebSocket. Requires `Authorization: Bearer <Sonos access token>`; the broker asks Sonos whether that token controls the household before accepting.
+- `POST /api/sonos/webhook`: Sonos event callback, rejected unless `X-Sonos-Event-Signature` is valid.
 
-## Required secrets
+## Configuration
 
-- `SONOS_CLIENT_ID`
-- `SONOS_CLIENT_SECRET`
-- `SONOS_REDIRECT_URI`
+- `SONOS_CLIENT_ID` and `SONOS_REDIRECT_URI`: plain vars in `wrangler.jsonc`
+- `SONOS_CLIENT_SECRET`: Worker secret (`wrangler secret put`)
+
+Register `https://<worker>/api/sonos/webhook` as the event callback URL of the Sonos integration.
 
 Recommended redirect URI:
 

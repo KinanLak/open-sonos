@@ -151,14 +151,16 @@ private final class DeviceDescriptionParser: NSObject, XMLParserDelegate {
         let normalized = normalizedName(elementName: elementName, qualifiedName: qName)
         let value = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        // The root device comes first; embedded MediaServer/MediaRenderer devices
+        // repeat these tags with their own values (e.g. `uuid:RINCON_…_MR`).
         switch normalized {
-        case "roomName":
+        case "roomName" where roomName.isEmpty:
             roomName = value
-        case "friendlyName":
+        case "friendlyName" where friendlyName.isEmpty:
             friendlyName = value
-        case "modelName":
+        case "modelName" where modelName.isEmpty:
             modelName = value
-        case "UDN":
+        case "UDN" where uuid.isEmpty:
             uuid = value
         default:
             break

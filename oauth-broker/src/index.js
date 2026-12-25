@@ -1,20 +1,15 @@
 import { DurableObject } from "cloudflare:workers"
 
+// The only client is the native macOS app, so no CORS headers: browsers on
+// other origins must not be able to drive the broker.
 const jsonHeaders = {
   "content-type": "application/json; charset=utf-8",
-  "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET,POST,OPTIONS",
-  "access-control-allow-headers": "content-type",
 }
 
 const SONOS_API_BASE = "https://api.ws.sonos.com/control/api/v1"
 
 export default {
   async fetch(request, env) {
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: jsonHeaders })
-    }
-
     const url = new URL(request.url)
 
     try {
@@ -37,7 +32,7 @@ export default {
           exchange: "POST /api/sonos/exchange",
           refresh: "POST /api/sonos/refresh",
           config: "/api/sonos/config",
-          relay: "GET /api/sonos/relay?householdId=<id> (WebSocket)",
+          relay: "GET /api/sonos/relay?householdId=<id> (WebSocket, Authorization: Bearer <access token>)",
           webhook: "POST /api/sonos/webhook (Sonos event callback)",
         })
       }
@@ -231,7 +226,7 @@ class HTTPError extends Error {
 
 // MARK: - Real-time relay
 
-function relayWebSocket(request, env, url) {
+async function relayWebSocket(request, env, url) {
   if (request.headers.get("Upgrade") !== "websocket") {
     return json({ error: "expected_websocket" }, { status: 426 })
   }
@@ -241,8 +236,40 @@ function relayWebSocket(request, env, url) {
     return json({ error: "missing_household_id" }, { status: 400 })
   }
 
+  // Only a caller holding a Sonos access token for this household may listen to
+  // its events or reconfigure its subscriptions.
+  const accessToken = bearerToken(request)
+  if (!accessToken) {
+    return json({ error: "missing_access_token" }, { status: 401 })
+  }
+  if (!(await hasHouseholdAccess(accessToken, householdId))) {
+    return json({ error: "forbidden" }, { status: 403 })
+  }
+
   const stub = env.RELAY.get(env.RELAY.idFromName(householdId))
-  return stub.fetch(new Request("https://relay/ws", request))
+  const relayURL = new URL("https://relay/ws")
+  relayURL.searchParams.set("householdId", householdId)
+  return stub.fetch(new Request(relayURL.toString(), request))
+}
+
+function bearerToken(request) {
+  const header = request.headers.get("Authorization") || ""
+  const match = header.match(/^Bearer\s+(.+)$/i)
+  return match ? match[1].trim() : ""
+}
+
+/// Asks Sonos which households the token can control.
+async function hasHouseholdAccess(accessToken, householdId) {
+  try {
+    const response = await fetch(`${SONOS_API_BASE}/households`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+    if (!response.ok) return false
+    const body = await response.json()
+    return Array.isArray(body.households) && body.households.some((household) => household.id === householdId)
+  } catch {
+    return false
+  }
 }
 
 async function relayWebhook(request, env) {
@@ -251,12 +278,8 @@ async function relayWebhook(request, env) {
     return new Response("ignored", { status: 200 })
   }
 
-  // Verify authenticity unless explicitly disabled for bring-up debugging.
-  if (env.RELAY_SKIP_SIGNATURE !== "1") {
-    const valid = await verifyEventSignature(request, env)
-    if (!valid) {
-      return new Response("invalid_signature", { status: 403 })
-    }
+  if (!(await verifyEventSignature(request, env))) {
+    return new Response("invalid_signature", { status: 403 })
   }
 
   const stub = env.RELAY.get(env.RELAY.idFromName(householdId))
@@ -298,6 +321,12 @@ export class SonosRelay extends DurableObject {
     const url = new URL(request.url)
 
     if (url.pathname === "/ws") {
+      // The worker already checked the caller's token against this household.
+      const householdId = url.searchParams.get("householdId")
+      await this.ctx.storage.put("householdId", householdId)
+      // Remember the token the worker just verified, so a configure carrying it
+      // needs no second Sonos round-trip.
+      await this.ctx.storage.put("verifiedToken", bearerToken(request))
       const firstClient = this.ctx.getWebSockets().length === 0
       const pair = new WebSocketPair()
       const [client, server] = Object.values(pair)
@@ -327,13 +356,9 @@ export class SonosRelay extends DurableObject {
 
     switch (message.type) {
       case "configure":
-        await this.configure(message)
-        break
-      case "token":
-        if (stringValue(message.accessToken)) {
-          const config = (await this.ctx.storage.get("config")) || {}
-          config.accessToken = message.accessToken
-          await this.ctx.storage.put("config", config)
+        if (!(await this.configure(message))) {
+          // Tell the app, which otherwise skips identical reconfigures forever.
+          try { ws.send(JSON.stringify({ type: "configure_rejected" })) } catch {}
         }
         break
       case "ping":
@@ -350,6 +375,7 @@ export class SonosRelay extends DurableObject {
       await this.unsubscribeAll()
       await this.ctx.storage.deleteAlarm()
       await this.ctx.storage.delete("config")
+      await this.ctx.storage.delete("verifiedToken")
       await this.ctx.storage.delete("subscribed")
     }
   }
@@ -365,15 +391,22 @@ export class SonosRelay extends DurableObject {
   // MARK: - Configuration & subscriptions
 
   async configure(message) {
-    const householdId = stringValue(message.householdId)
+    // The household is the one this object was created for, never the client's word.
+    const householdId = await this.ctx.storage.get("householdId")
     const accessToken = stringValue(message.accessToken)
     const groupIds = Array.isArray(message.groupIds) ? message.groupIds.filter((id) => stringValue(id)) : []
-    if (!householdId || !accessToken) return
+    if (!householdId || !accessToken) return false
+    // A rotated token must still control this household before it replaces the stored one.
+    if (accessToken !== (await this.ctx.storage.get("verifiedToken"))) {
+      if (!(await hasHouseholdAccess(accessToken, householdId))) return false
+      await this.ctx.storage.put("verifiedToken", accessToken)
+    }
 
     const config = { householdId, accessToken, groupIds }
     await this.ctx.storage.put("config", config)
     await this.subscribeAll(config)
     await this.ctx.storage.setAlarm(Date.now() + 6 * 60 * 60 * 1000)
+    return true
   }
 
   // Only subscribe to *new* targets and unsubscribe *removed* ones. Re-POSTing an

@@ -1,13 +1,13 @@
 import Foundation
 
 /// How an AVTransport event affects the current track.
-enum SonosLocalTrackChange: Sendable {
+enum SonosLocalTrackChange: Sendable, Equatable {
     case unchanged
     case updated(SonosTrackModel)
 }
 
 /// A real-time state change pushed by a Sonos speaker over UPnP GENA.
-enum SonosLocalEvent: Sendable {
+enum SonosLocalEvent: Sendable, Equatable {
     case transport(coordinatorID: String, state: SonosPlaybackState?, track: SonosLocalTrackChange)
     case groupVolume(coordinatorID: String, volume: Int?, muted: Bool?)
     case topologyChanged
@@ -216,7 +216,8 @@ actor SonosLocalEventClient {
         await onEvent(event)
     }
 
-    private static func parse(service: Service, coordinatorID: String, baseURL: URL, body: String) -> SonosLocalEvent? {
+    /// Turns a GENA `NOTIFY` body into an event; nil when it carries nothing we track.
+    static func parse(service: Service, coordinatorID: String, baseURL: URL, body: String) -> SonosLocalEvent? {
         switch service {
         case .topology:
             return .topologyChanged
@@ -237,10 +238,15 @@ actor SonosLocalEventClient {
             return .transport(coordinatorID: coordinatorID, state: state, track: track)
 
         case .groupRendering:
-            guard let lastChange = SonosXML.firstValue(for: "LastChange", in: body) else { return nil }
+            // GroupRenderingControl sends plain properties (`<GroupVolume>23</GroupVolume>`),
+            // not a LastChange document; accept both shapes.
+            let lastChange = SonosXML.firstValue(for: "LastChange", in: body)
+            func value(_ name: String) -> String? {
+                lastChange.flatMap { SonosXML.firstAttributeValue(for: name, in: $0) } ?? SonosXML.firstValue(for: name, in: body)
+            }
 
-            let volume = SonosXML.firstAttributeValue(for: "GroupVolume", in: lastChange).flatMap { Int($0) }
-            let muted = SonosXML.firstAttributeValue(for: "GroupMute", in: lastChange).map { $0 == "1" }
+            let volume = value("GroupVolume").flatMap { Int($0) }
+            let muted = value("GroupMute").map { $0 == "1" }
 
             if volume == nil, muted == nil { return nil }
             return .groupVolume(coordinatorID: coordinatorID, volume: volume, muted: muted)

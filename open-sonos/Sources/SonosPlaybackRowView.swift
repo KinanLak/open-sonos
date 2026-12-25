@@ -16,7 +16,7 @@ struct SonosPlaybackRowView: View {
                             .lineLimit(1)
 
                         if group.isPlaying {
-                            AnimatedWaveformView.small(isAnimating: true, bpm: store.currentBPM)
+                            AnimatedWaveformView.small(isAnimating: true, bpm: store.waveform.currentBPM)
                         }
                     }
 

@@ -72,11 +72,6 @@ struct SonosTrackModel: Hashable {
     var streamInfo: String?
     var trackURI: String?
 
-    var spotifyTrackID: String? {
-        guard let trackURI else { return nil }
-        return SpotifyIDParser.extractTrackID(from: trackURI)
-    }
-
     var subtitle: String {
         let components = [artist, album]
             .compactMap { $0?.nilIfBlank }
@@ -119,14 +114,6 @@ struct SonosHouseholdModel: Identifiable, Hashable {
     var source: SonosConnectionSource
     var name: String
     var samplePlayers: [String]
-
-    var detailLabel: String {
-        if !samplePlayers.isEmpty {
-            return samplePlayers.joined(separator: ", ")
-        }
-
-        return id
-    }
 }
 
 struct SonosGroupModel: Identifiable, Hashable {
@@ -147,14 +134,6 @@ struct SonosGroupModel: Identifiable, Hashable {
         playbackState == .playing
     }
 
-    var playerSummary: String {
-        if players.count <= 1 {
-            return players.first?.name ?? name
-        }
-
-        return "\(players.count) rooms"
-    }
-
     var nowPlayingSummary: String {
         guard let track else {
             return playbackState.statusLabel
@@ -162,14 +141,6 @@ struct SonosGroupModel: Identifiable, Hashable {
 
         let subtitle = track.subtitle.nilIfBlank
         return subtitle ?? playbackState.statusLabel
-    }
-
-    var menuBarLabel: String {
-        String(name.prefix(12)).nilIfBlank ?? "Sonos"
-    }
-
-    func contains(playerID: String) -> Bool {
-        players.contains(where: { $0.id == playerID })
     }
 
     var averagePlayerVolume: Int {

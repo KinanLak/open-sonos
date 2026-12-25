@@ -4,23 +4,23 @@ Guidance for AI agents working in this repo. See `README.md` for the user-facing
 
 ## Build & run
 
-Compile and launch the app with the project script — **not** a bare `xcodebuild`:
+Compile and launch the app with the project script:
 
 ```bash
-./run-menubar.sh      # generate (Tuist) + build + relaunch the menubar app
+./run-menubar.sh      # build + relaunch the menubar app
 ./stop-menubar.sh     # stop the running app
 ```
 
-`run-menubar.sh` runs `tuist generate` then builds into `./.derivedData` and `open`s the app.
+`run-menubar.sh` builds `OpenSonos.xcodeproj` into `./.derivedData` and `open`s the app.
 
 Manual build / tests (same toolchain as the script):
 
 ```bash
-TUIST_SKIP_UPDATE_CHECK=1 tuist xcodebuild build -scheme OpenSonos -configuration Debug -derivedDataPath .derivedData
-TUIST_SKIP_UPDATE_CHECK=1 tuist xcodebuild test  -scheme OpenSonos -configuration Debug -derivedDataPath .derivedData
+xcodebuild build -project OpenSonos.xcodeproj -scheme OpenSonos -configuration Debug -derivedDataPath .derivedData
+xcodebuild test  -project OpenSonos.xcodeproj -scheme OpenSonos -derivedDataPath .derivedData
 ```
 
-This is a Tuist project: `Project.swift` is the source of truth. The `.xcodeproj` / `.xcworkspace` are generated — don't hand-edit them.
+`OpenSonos.xcodeproj` is a plain, committed Xcode project. Its targets use synchronized folders (`open-sonos/Sources`, `open-sonos/Resources`, `open-sonos/Tests`): adding, renaming or deleting a file there needs no project edit. Build settings and the Info.plist (`open-sonos/Info.plist`) are edited directly.
 
 ## Verifying changes
 
@@ -39,5 +39,6 @@ This is a Tuist project: `Project.swift` is the source of truth. The `.xcodeproj
 
 ## Conventions
 
-- `*View.swift` files are render-only; app state and refresh policy live in `SonosStore.swift`.
+- `*View.swift` files are render-only. Sonos state and refresh policy live in `SonosStore.swift`; cloud sign-in, Spotify Connect and waveform settings live in `SonosCloudAuth`, `SpotifyConnectStore` and `WaveformStore`, reached as `store.cloud`, `store.spotify` and `store.waveform`.
+- Sonos commands go through `SonosGroupController` (LAN and cloud implementations), never a `switch` on the group source.
 - Prefer native macOS affordances (e.g. inline `Picker` checkmarks over manually greyed/disabled rows).
